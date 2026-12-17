@@ -1,3 +1,13 @@
 spring:
   application:
     name: tinyagent
+  mvc:
+    async:
+      request-timeout: -1
+
+server:
+  port: 8080
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
