@@ -82,27 +82,27 @@ public class RuntimeStore {
                 "家有老人，偏好操作简单、大按键的智能家电；预算敏感（2000 元以内）；住在 100 平左右的两居室。",
                 "2026-06-29 咨询订单 88231 扫地机退款，反馈扫地机无法回充；偏好语音播报功能。",
                 "2026-06-29 10:15");
-        c1.put("memories", List.of(
+        c1.put("memories", new ArrayList<>(List.of(
                 memory("profile:u_1001:family", "家里有老人同住，选购偏好操作简单、带语音播报。", "userProfile", "2026-06-29 10:12"),
                 memory("profile:u_1001:budget", "智能家电预算通常在 2000 元以内。", "userProfile", "2026-06-29 10:12"),
-                memory("interaction:u_1001:88231", "订单 88231（比特 S10 Pro 扫地机）反馈不回充，已提交退款申请 RF20260629001。", "interactionRecord", "2026-06-29 10:15")));
+                memory("interaction:u_1001:88231", "订单 88231（比特 S10 Pro 扫地机）反馈不回充，已提交退款申请 RF20260629001。", "interactionRecord", "2026-06-29 10:15"))));
         customers.put("u_1001", c1);
 
         Map<String, Object> c2 = customer("u_1002", "李工", "李",
                 "数码爱好者，关注参数对比与跨品类 IoT 生态；拥有比特 Phone S1，家里已部署智能门锁。",
                 "2026-06-28 咨询 S10 Pro 与 S11 Pro 差异及音箱搭配方案。",
                 "2026-06-28 14:10");
-        c2.put("memories", List.of(
+        c2.put("memories", new ArrayList<>(List.of(
                 memory("profile:u_1002:device", "已持有比特 Phone S1，偏好整套 IoT 生态联动。", "userProfile", "2026-06-28 14:02"),
-                memory("profile:u_1002:interest", "关注产品参数与性价比，喜欢看对比表。", "userProfile", "2026-06-28 14:02")));
+                memory("profile:u_1002:interest", "关注产品参数与性价比，喜欢看对比表。", "userProfile", "2026-06-28 14:02"))));
         customers.put("u_1002", c2);
 
         Map<String, Object> c3 = customer("u_1003", "王同学", "王",
                 "学生党，预算 500 元以内，关注耳机性价比与续航；宿舍环境对降噪有需求。",
                 "2026-06-27 咨询 500 以内蓝牙降噪耳机推荐。",
                 "2026-06-27 20:35");
-        c3.put("memories", List.of(
-                memory("profile:u_1003:budget", "耳机预算 500 元以内，优先考虑无线降噪。", "userProfile", "2026-06-27 20:30")));
+        c3.put("memories", new ArrayList<>(List.of(
+                memory("profile:u_1003:budget", "耳机预算 500 元以内，优先考虑无线降噪。", "userProfile", "2026-06-27 20:30"))));
         customers.put("u_1003", c3);
     }
 
@@ -176,6 +176,60 @@ public class RuntimeStore {
 
     public synchronized Map<String, Object> getCustomer(String userId) {
         return customers.get(userId);
+    }
+
+    /**
+     * 按 key 写入或更新一条客户长期记忆：存在同 key 则覆盖内容，否则插入到列表头部。
+     * source 记录来源（如 assist 表示由客服辅助层自动写入）。
+     */
+    public synchronized Map<String, Object> upsertMemory(String userId, String key, String content, String type, String source) {
+        Map<String, Object> customer = customers.get(userId);
+        if (customer == null || key == null || key.isBlank() || content == null || content.isBlank()) {
+            return null;
+        }
+        List<Map<String, Object>> memories = new ArrayList<>();
+        Object raw = customer.get("memories");
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : m.entrySet()) {
+                        copy.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                    memories.add(copy);
+                }
+            }
+        }
+        String now = LocalDateTime.now().format(SHORT_TS);
+        Map<String, Object> existing = null;
+        for (Map<String, Object> m : memories) {
+            if (key.equals(m.get("key"))) {
+                existing = m;
+                break;
+            }
+        }
+        String normalizedType = (type == null || type.isBlank()) ? "interactionRecord" : type;
+        if (existing != null) {
+            existing.put("content", content);
+            existing.put("type", normalizedType);
+            existing.put("updatedAt", now);
+            if (source != null && !source.isBlank()) {
+                existing.put("source", source);
+            }
+        } else {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("key", key);
+            m.put("content", content);
+            m.put("type", normalizedType);
+            m.put("createdAt", now);
+            if (source != null && !source.isBlank()) {
+                m.put("source", source);
+            }
+            memories.add(0, m);
+        }
+        customer.put("memories", memories);
+        customer.put("lastActiveAt", LocalDateTime.now().format(TS));
+        return customer;
     }
 
     public synchronized Map<String, Object> createSession(String userId, String title, String mode) {

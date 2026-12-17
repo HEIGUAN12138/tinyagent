@@ -1,5 +1,6 @@
 package com.nageoffer.ai.tinyagent.service;
 
+import com.nageoffer.ai.tinyagent.agent.memory.ChatMessage;
 import com.nageoffer.ai.tinyagent.store.RuntimeStore;
 import com.nageoffer.ai.tinyagent.support.TraceListener;
 import org.springframework.stereotype.Service;
@@ -21,10 +22,12 @@ public class ChatService {
 
     private final RuntimeStore store;
     private final AgentService agentService;
+    private final AssistService assistService;
 
-    public ChatService(RuntimeStore store, AgentService agentService) {
+    public ChatService(RuntimeStore store, AgentService agentService, AssistService assistService) {
         this.store = store;
         this.agentService = agentService;
+        this.assistService = assistService;
     }
 
     public interface EventSink {
@@ -87,6 +90,8 @@ public class ChatService {
         userMessage.put("role", "user");
         userMessage.put("content", text);
         userMessage.put("at", started);
+        // 在写入本轮用户消息之前取会话历史，供客服辅助层分析使用
+        List<ChatMessage> historyBefore = agentService.historyMessages(sid);
         store.appendMessage(sid, userMessage);
 
         TraceListener listener = new TraceListener(sink == null ? null : sink::emit);
@@ -97,6 +102,17 @@ public class ChatService {
         meta.put("intent", intent);
         if (sink != null) {
             sink.emit(meta);
+        }
+
+        // 客服辅助信息生成：意图、身份标签、交流摘要、记忆候选；高置信度候选自动写回客户档案
+        Map<String, Object> assist = null;
+        try {
+            assist = assistService.analyze(owner, sid, text, historyBefore);
+            assistService.saveCandidates(owner, assist);
+            listener.pushExternal("assist", Map.of("assist", assist));
+        } catch (Exception e) {
+            System.out.println("[Assist] 客服辅助信息生成失败：" + e.getMessage());
+            assist = null;
         }
 
         List<Map<String, Object>> memoryEntries = agentService.memoryEntries(customer);
@@ -167,6 +183,7 @@ public class ChatService {
         assistantMessage.put("mode", effectiveMode);
         assistantMessage.put("traceId", traceId);
         assistantMessage.put("intent", intent);
+        assistantMessage.put("assist", assist);
         assistantMessage.put("startedAt", started);
         assistantMessage.put("latencyMs", latency);
         assistantMessage.put("at", System.currentTimeMillis());
@@ -186,6 +203,7 @@ public class ChatService {
         trace.put("question", text);
         trace.put("answer", answer);
         trace.put("intent", intent);
+        trace.put("assist", assist);
         trace.put("context", listener.getContext());
         trace.put("planSteps", listener.getPlanSteps());
         trace.put("planReplan", listener.getPlanReplanCount());
